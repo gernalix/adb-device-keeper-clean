@@ -126,7 +126,12 @@ bash tests/test_keeper.sh
 python3 -B -m unittest discover -s tests -p test_ci_routing.py
 ```
 
-The routing test reads the legacy workflow as text. It never submits a job.
+The local routing test reads the workflow as text. It never submits a job.
+Before updating `main`, verify that the `deterministic` job in
+[CI](.github/workflows/ci.yml) passed on the exact commit being integrated.
+On this public repository CI uses a standard Ubuntu runner, read-only repository
+access and the same synthetic tests. It needs no device, pairing key or host configuration.
+
 The keeper suite covers shell syntax, Tailscale CGNAT endpoint validation, device-specific Tailscale peer mapping, preservation of the discovered ADB port during fallback, cross-device candidate rejection, sanitized example config, systemd restart settings, deploy restart semantics, runtime-path classification, and absence of unrelated WhatsApp logic.
 
 ## Deploy

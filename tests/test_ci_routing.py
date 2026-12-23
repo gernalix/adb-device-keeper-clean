@@ -34,4 +34,16 @@ class DispatchRoutingTests(unittest.TestCase):
         self.assertEqual(evaluate(expression('ref'),self.c),'reviewed')
     def test_private_push_without_overrides_is_skipped(self):
         self.c['github']['event_name']='push';self.c['vars']={};self.assertFalse(evaluate(expression('if'),self.c))
+
+    def test_public_push_runs_on_standard_hosted_runner(self):
+        self.c['github']['event_name'] = 'push'
+        self.c['github']['event']['repository']['private'] = False
+        self.c['inputs'] = {}
+        self.assertTrue(evaluate(expression('if'), self.c))
+        self.assertEqual(evaluate(expression('runs-on'), self.c), 'ubuntu-latest')
+
+    def test_checkout_is_pinned_and_does_not_keep_credentials(self):
+        self.assertRegex(WORKFLOW, r'(?m)^ +- uses: actions/checkout@[0-9a-f]{40}(?: +#.*)?$')
+        self.assertIn('persist-credentials: false', WORKFLOW)
+
 if __name__=='__main__':unittest.main()

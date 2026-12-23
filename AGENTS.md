@@ -5,8 +5,9 @@ Start with README.md and project-capsule.yaml. Keep configuration, host bindings
 serials, transport addresses, logs and pairing keys outside Git. Maintain the
 existing redacted Git identity for both author and committer.
 
-Run checks on Fedora only. Never run, enable or wait for GitHub Actions. The
-routing test reads the legacy YAML as text. It never contacts a runner.
+Keep local checks offline on Fedora. The protected main branch also requires
+the GitHub Actions job `deterministic` on the exact candidate commit. Use
+synthetic fixtures only, read-only permissions and SHA-pinned actions.
 Use `bash tests/test_keeper.sh` for synthetic keeper and recovery tests and
 `python3 -B -m unittest discover -s tests -p test_ci_routing.py` for routing.
 Use the capsule's isolated full check for changes to either boundary.
