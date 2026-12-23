@@ -10,7 +10,7 @@ scope:
   - Private device bindings, pairing keys, device state and host configuration stay outside Git.
   - A physical session requires the identity gate and a separate decision about device operations.
 repository:
-  canonical_workdir: /home/daniele/.local/share/megavault/worktrees/adb-device-keeper-clean
+  canonical_workdir: ~/.local/share/megavault/worktrees/adb-device-keeper-clean
   branch_policy: Preserve redacted attribution and integrate isolated tasks serially by fast-forward on main.
 architecture:
   summary: >-
@@ -29,6 +29,8 @@ architecture:
   - bin/adb-device-keeper-inventory
   - .github/workflows/ci.yml
 dependencies:
+- name: Project Capsule v1 validator with home-relative workdir support
+  purpose: Owner-only registry verification. Public tests are self-contained.
 - name: Bash, systemd, ADB and Tailscale
   purpose: Run the user daemon and provide the available transports.
 - name: Python 3 and Bubblewrap
@@ -106,10 +108,10 @@ commands:
     cwd: .
   verify:
     fast:
-      argv: [python3, /home/daniele/projects/codex-roadmap/tools/project_capsule.py, --repo, ., --mode, FAST]
+      argv: [bash, -ec, 'exec python3 -B "$HOME/.local/share/codex-roadmap/source/tools/project_capsule.py" --repo . --mode FAST']
       cwd: .
     full:
-      argv: [python3, /home/daniele/projects/codex-roadmap/tools/project_capsule.py, --repo, ., --mode, FULL]
+      argv: [bash, -ec, 'exec python3 -B "$HOME/.local/share/codex-roadmap/source/tools/project_capsule.py" --repo . --mode FULL']
       cwd: .
 safety:
   invariants:
@@ -126,7 +128,7 @@ acceptance:
 - The synthetic suite checks transport classification, service policy and bounded recovery.
 - Verify the CI result on the exact candidate SHA. Offline routing tests do not establish device readiness.
 references:
-  megavault: /home/daniele/MegaVault/megavault.sqlite
+  megavault: ~/MegaVault/megavault.sqlite
   c2: Historical schema reference only. There is no task dispatch or lifecycle dependency.
 freshness:
   reviewed_commit: 30726f195a1823032ab7ac3152ba8f3a407f4359
