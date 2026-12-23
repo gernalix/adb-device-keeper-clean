@@ -126,7 +126,7 @@ references:
   megavault: /home/daniele/MegaVault/megavault.sqlite
   c2: Historical schema reference only. There is no task dispatch or lifecycle dependency.
 freshness:
-  reviewed_commit: 7d876f15915acf7483b3673cf7d551301ad4ccc6
+  reviewed_commit: 1ba84735dd98e213495ea583cd969f229c7a3813
   watch_paths: [README.md, bin/, scripts/, config/, systemd/, tests/, .github/workflows/ci.yml]
 artifacts:
   agents: AGENTS.md
