@@ -45,8 +45,8 @@ MegaVault identity gate and the keeper's non-destructive runtime check:
 ```bash
 ADB="$HOME/Android/Sdk/platform-tools/adb"
 SERIAL='TAILSCALE_IP:5555'
-python3 /home/daniele/MegaVault/tools/adb_device_gate.py \
-  --target pixel --serial "$SERIAL"
+python3 "$HOME/MegaVault/tools/adb_device_gate.py" \
+  --target "${ADB_APPROVED_TARGET:?set the approved target}" --serial "$SERIAL"
 bash scripts/runtime-check.sh
 ```
 
@@ -87,29 +87,19 @@ Desktop Commander reaches the Fedora host, so it inherits the same host-awake
 and ADB/[Tailscale](https://tailscale.com/docs/install/android) limits rather
 than bypassing them.
 
-### Live acceptance snapshot (2026-10-17)
-
-The allowlisted Pixel 8a identity gate passed over the Tailscale ADB endpoint.
-On the observed home-Wi-Fi state, Android reported boot complete, TCP port 5555,
-Tailscale validated, screen on, and keyguard not showing. Five passive `adb shell
-true` samples completed in 47--68 ms. The Fedora user service was active with no
-restart and `scripts/runtime-check.sh` passed. The same observation did **not**
-prove Wi-Fi-off mobile data, screen-off/Doze, a real Tailscale interruption, or
-post-reboot recovery; those cases require a changed physical state or explicit
-consent and must remain reported as untested until then.
-
 ## Runtime paths
 
 - Script: `$HOME/.local/bin/adb-device-keeper`
 - User unit: `$HOME/.config/systemd/user/adb-device-keeper.service`
-- Config: `$HOME/.config/codex/secrets/adb-device-keeper/config`
+- Inventory: `$HOME/.local/share/adb-device-keeper/devices.sqlite`
+- Initial configuration and legacy fallback: `$HOME/.config/codex/secrets/adb-device-keeper/config`
 - State: `$HOME/.local/state/adb-device-keeper/`
 
 This repository is prepared as the canonical source of the ADB device keeper. Original authorship and development history are preserved privately; public commit attribution is explicitly redacted. Runtime activation follows a separate owner-controlled cutover. Runtime config remains local and is never committed.
 
 ## Config format
 
-Copy `config/config.example` to `$HOME/.config/codex/secrets/adb-device-keeper/config` and fill one allowlisted device per line:
+Use a dedicated owner-only directory (0700) and a 0600 file. Copy `config/config.example` to `$HOME/.config/codex/secrets/adb-device-keeper/config` and fill one allowlisted device per line:
 
 ```text
 name|manufacturer|model|product_device|hardware_serial|mdns_instance_prefix
@@ -117,13 +107,34 @@ name|manufacturer|model|product_device|hardware_serial|mdns_instance_prefix
 
 `mdns_instance_prefix` must be `adb-<hardware_serial>-`.
 
+The template contains synthetic examples. Pairing keys remain in the private ADB
+profile. The inventory stores only the authorized device identities. Dynamic
+endpoints are private, short-lived keeper state. The first import validates
+both devices, writes a new SQLite database with mode 0600 and checks every
+field. It leaves the original file intact. A second import refuses to replace
+the database. Keep both files and all journals outside Git. SQLite does not
+encrypt the inventory.
+
+```bash
+python3 -IB bin/adb-device-keeper-inventory --import-config \
+  "$HOME/.config/codex/secrets/adb-device-keeper/config"
+python3 -IB bin/adb-device-keeper-inventory --check
+```
+
+When there is no inventory the keeper still supports the private legacy file.
+A partial, untrusted or corrupt database stops startup. A missing explicit
+database also fails. For an isolated process, use either
+`ADB_DEVICE_KEEPER_DATABASE` or `ADB_DEVICE_KEEPER_CONFIG`, never both.
+The user unit and deploy check use the default paths. Back up the database
+using the SQLite backup API and verify the copy before any future migration.
+
 ## Deterministic verification
 
-Run both checks locally on Fedora with synthetic fixtures.
+The public GitHub Actions job runs these checks with synthetic fixtures.
 
 ```bash
 bash tests/test_keeper.sh
-python3 -B -m unittest discover -s tests -p test_ci_routing.py
+python3 -B -m unittest discover -s tests -v
 ```
 
 The local routing test reads the workflow as text. It never submits a job.
@@ -142,7 +153,7 @@ From a clean checkout:
 bash scripts/deploy.sh
 ```
 
-The deploy helper installs only the versioned script and user unit, preserves the local secret/config file, reloads user systemd, enables the service, **restarts it even when it was already active**, and then runs the bounded runtime verifier. This ensures the live process is started from the newly deployed canonical source rather than merely leaving an older active process in memory.
+The deploy helper installs the keeper, inventory reader and user unit, preserves the local secret/config file, reloads user systemd, enables the service, **restarts it even when it was already active**, and then runs the bounded runtime verifier. This ensures the live process is started from the newly deployed canonical source rather than merely leaving an older active process in memory.
 
 ## Runtime verification
 
@@ -152,7 +163,7 @@ For a non-destructive runtime check:
 bash scripts/runtime-check.sh
 ```
 
-It verifies that the deployed binary and unit exactly match the checkout, the config is readable, and the user service is enabled/active with the expected `ExecStart` and restart policy. The journal is printed only on failure, avoiding stale/noisy history during healthy checks.
+It verifies that the deployed binary, inventory reader and unit exactly match the checkout, the config is readable, and the user service is enabled/active with the expected `ExecStart` and restart policy. Failures report a fixed reason code. Keep the journal private.
 
 For one controlled disconnect/reconnect smoke of an example device:
 
@@ -160,7 +171,7 @@ For one controlled disconnect/reconnect smoke of an example device:
 bash scripts/runtime-check.sh --reconnect-model Example_A
 ```
 
-The final line reports the actual reconnect transport and classifies it as `lan`, `tailscale`, `mdns`, or `other`, so a normal LAN recovery is not mistakenly reported as proof of a Tailscale fallback. A real reconnect smoke remains intentionally local because it requires the physical Android device, live ADB pairing state, and the Fedora/Tailscale runtime.
+The final line reports only the transport class as `lan`, `tailscale`, `mdns`, or `other`, so a normal LAN recovery is not mistakenly reported as proof of a Tailscale fallback. A real reconnect smoke remains intentionally local because it requires the physical Android device, live ADB pairing state, and the Fedora/Tailscale runtime.
 
 ## Version and local command integration
 

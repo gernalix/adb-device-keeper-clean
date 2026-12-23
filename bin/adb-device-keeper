@@ -4,7 +4,7 @@ set -uo pipefail
 
 readonly ADB=${ADB_DEVICE_KEEPER_ADB:-$HOME/Android/Sdk/platform-tools/adb}
 readonly TAILSCALE=${ADB_DEVICE_KEEPER_TAILSCALE:-/usr/bin/tailscale}
-readonly CONFIG=${ADB_DEVICE_KEEPER_CONFIG:-$HOME/.config/codex/secrets/adb-device-keeper/config}
+readonly INVENTORY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/adb-device-keeper-inventory"
 readonly STATE_DIR=${ADB_DEVICE_KEEPER_STATE_DIR:-$HOME/.local/state/adb-device-keeper}
 readonly LOCK_FILE="$STATE_DIR/keeper.lock"
 readonly ABSENT_INTERVAL=25
@@ -50,8 +50,11 @@ adb_with_timeout() {
 load_config() {
     local name manufacturer model product_device hardware_serial mdns_prefix extra line_number=0
 
-    [[ -x $ADB ]] || die "ADB non eseguibile: $ADB"
-    [[ -r $CONFIG ]] || die "configurazione non leggibile: $CONFIG"
+    local approved
+    [[ -x $ADB ]] || die "ADB non eseguibile"
+    [[ -r $INVENTORY ]] || die "gestore inventario non disponibile"
+    # Descriptor 3 is the in-memory pipe. No identity in argv, stdout or a temp file.
+    approved=$(python3 -IB "$INVENTORY" --keeper 3>&1 1>/dev/null) || die "inventario privato non disponibile"
 
     while IFS='|' read -r name manufacturer model product_device hardware_serial mdns_prefix extra; do
         ((line_number += 1))
@@ -72,7 +75,7 @@ load_config() {
         DISCOVERED_ENDPOINT+=("")
         CONNECTED_TRANSPORT+=("")
         ((DEVICE_COUNT += 1))
-    done < "$CONFIG"
+    done <<< "$approved"
 
     ((DEVICE_COUNT == 2)) || die "sono richiesti esattamente due dispositivi autorizzati"
 }
@@ -243,7 +246,7 @@ find_connected_transport() {
         fi
         disconnect_candidate "$transport" "${DISCOVERED_ENDPOINT[$index]}"
         log_error_once "identity.${DEVICE_NAME[$index]}" \
-            "identità non autorizzata sull'endpoint candidato di ${DEVICE_NAME[$index]}; disconnesso"
+            "identità non autorizzata, endpoint disconnesso"
     done <<< "$devices_output"
     return 1
 }
@@ -366,7 +369,7 @@ connect_and_verify() {
     if ! output=$(adb_with_timeout 8 connect "$endpoint" 2>&1); then
         record_connect_failure "$index" "$endpoint"
         log_error_once "connect.${DEVICE_NAME[$index]}" \
-            "connessione non riuscita per ${DEVICE_NAME[$index]}; ritento con backoff"
+            "connessione non riuscita, ritento con backoff"
         return 1
     fi
 
@@ -388,7 +391,7 @@ connect_and_verify() {
         disconnect_candidate "$endpoint"
         record_connect_failure "$index" "$endpoint"
         log_error_once "identity.${DEVICE_NAME[$index]}" \
-            "endpoint mDNS candidato non corrisponde a ${DEVICE_NAME[$index]}; disconnesso"
+            "identità mDNS non corrispondente, endpoint disconnesso"
         return 1
     fi
 
@@ -405,7 +408,7 @@ commit_endpoint() {
     old=$REPLY
     remember_tailscale_endpoint "$index" "$old"
     if [[ -n $old && $old != "$endpoint" ]]; then
-        log_info "endpoint cambiato: ${DEVICE_NAME[$index]} $old -> $endpoint"
+        log_info "endpoint aggiornato"
     fi
     write_state "$index" endpoint "$endpoint"
     remember_tailscale_endpoint "$index" "$endpoint"
@@ -417,13 +420,13 @@ commit_status() {
     old=$REPLY
     if ((connected)); then
         if [[ $old != connected ]]; then
-            log_info "dispositivo connesso: ${DEVICE_NAME[$index]} transport=$transport"
+            log_info "dispositivo connesso"
         fi
         write_state "$index" status connected
         write_state "$index" transport "$transport"
     else
         if [[ $old == connected ]]; then
-            log_info "dispositivo perso: ${DEVICE_NAME[$index]}"
+            log_info "dispositivo perso"
         fi
         write_state "$index" status absent
     fi
@@ -468,7 +471,7 @@ run_cycle() {
                     connected=1
                     devices_output=$(adb_with_timeout 8 devices 2>/dev/null) || true
                 elif is_local_endpoint "$endpoint" && fallback_endpoint=$(tailscale_endpoint_for "$index" "$endpoint"); then
-                    log_info "fallback Tailscale per ${DEVICE_NAME[$index]}: $fallback_endpoint"
+                    log_info "fallback Tailscale"
                     if connect_and_verify "$index" "$fallback_endpoint"; then
                         connected=1
                         devices_output=$(adb_with_timeout 8 devices 2>/dev/null) || true
@@ -524,19 +527,19 @@ recover_via_usb() {
             break
         fi
     done
-    ((index >= 0)) || die "dispositivo non allowlistato: $requested"
+    ((index >= 0)) || die "dispositivo non autorizzato"
 
     exec {lock_fd}> "$LOCK_FILE"
     flock -w 12 "$lock_fd" || die "keeper occupato oltre il timeout di lock"
 
     adb_with_timeout 12 start-server >/dev/null 2>&1 || die "server ADB non avviabile"
     candidate=$(find_unique_usb_transport "$index") || \
-        die "collega via USB un solo ${DEVICE_NAME[$index]} autorizzato e accetta il debug sul telefono"
+        die "collega via USB un solo dispositivo autorizzato e accetta il debug sul telefono"
     endpoint=$(tailscale_endpoint_for "$index" "127.0.0.1:5555") || \
-        die "peer Tailscale non disponibile per ${DEVICE_NAME[$index]}; completa il primo sblocco e attiva Tailscale"
+        die "peer Tailscale non disponibile, completa il primo sblocco e attiva Tailscale"
 
     output=$(adb_with_timeout 15 -s "$candidate" tcpip 5555 2>&1) || \
-        die "impossibile attivare ADB TCP/IP via USB: $output"
+        die "impossibile attivare ADB TCP/IP via USB"
 
     deadline=$((SECONDS + USB_RECOVERY_TIMEOUT))
     while ((SECONDS < deadline)); do
@@ -545,7 +548,7 @@ recover_via_usb() {
             commit_endpoint "$index" "$endpoint"
             commit_status "$index" 1 "$endpoint"
             clear_retry "$index"
-            printf 'RECOVERY=PASS device=%s transport=%s\n' "${DEVICE_NAME[$index]}" "$endpoint"
+            printf 'RECOVERY=PASS\n'
             flock -u "$lock_fd"
             exec {lock_fd}>&-
             return 0
@@ -553,7 +556,7 @@ recover_via_usb() {
         sleep 5
     done
 
-    die "ADB TCP/IP avviato via USB ma ${DEVICE_NAME[$index]} non è raggiungibile su Tailscale entro ${USB_RECOVERY_TIMEOUT}s"
+    die "ADB TCP/IP avviato, dispositivo non raggiungibile entro il timeout"
 }
 
 request_stop() {
@@ -589,8 +592,6 @@ run_daemon() {
 
 main() {
     umask 077
-    mkdir -p "$STATE_DIR"
-    chmod 700 "$STATE_DIR"
     load_config
 
     case ${1:---once} in

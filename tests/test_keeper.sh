@@ -91,7 +91,7 @@ write_state 0 endpoint '192.168.1.6:30000'
 DISCOVERED_ENDPOINT=("" "")
 [[ $(select_endpoint 0) == '192.168.1.6:30000' ]]
 
-mkdir -p "$tmp/recovery-state"
+mkdir -m 0700 "$tmp/recovery-state"
 cat > "$tmp/recovery-config" <<'EOF'
 Example_A|ExampleVendor|Example Model A|example_a|EXAMPLE_A_SERIAL|adb-EXAMPLE_A_SERIAL-
 Example_B|ExampleVendor|Example Model B|example_b|EXAMPLE_B_SERIAL|adb-EXAMPLE_B_SERIAL-
@@ -116,11 +116,24 @@ case "$args" in
 esac
 EOF
 chmod +x "$tmp/adb"
+chmod 0600 "$tmp/recovery-config"
 recovery_output=$(ADB_DEVICE_KEEPER_ADB="$tmp/adb" \
   ADB_DEVICE_KEEPER_TAILSCALE="$tmp/tailscale" \
   ADB_DEVICE_KEEPER_CONFIG="$tmp/recovery-config" \
   ADB_DEVICE_KEEPER_STATE_DIR="$tmp/recovery-state" \
   "$KEEPER" --recover-usb Example_A)
-grep -Fq 'RECOVERY=PASS device=Example_A transport=100.70.1.10:5555' <<< "$recovery_output"
+grep -Fxq 'RECOVERY=PASS' <<< "$recovery_output"
+if grep -Eq 'Example|EXAMPLE|USB_TRANSPORT|100\.70|:5555' <<< "$recovery_output"; then exit 1; fi
 
+# Exercise the same physical-identity comparisons with the SQLite inventory.
+db="$tmp/devices.sqlite"
+ADB_DEVICE_KEEPER_DATABASE="$db" python3 -IB "$ROOT/bin/adb-device-keeper-inventory" \
+  --import-config "$tmp/recovery-config" >/dev/null
+db_output=$(ADB_DEVICE_KEEPER_ADB="$tmp/adb" \
+  ADB_DEVICE_KEEPER_TAILSCALE="$tmp/tailscale" \
+  ADB_DEVICE_KEEPER_DATABASE="$db" \
+  ADB_DEVICE_KEEPER_STATE_DIR="$tmp/recovery-state" \
+  "$KEEPER" --recover-usb Example_A)
+grep -Fxq 'RECOVERY=PASS' <<< "$db_output"
+if grep -Eq 'Example|EXAMPLE|USB_TRANSPORT|100\.70|:5555' <<< "$db_output"; then exit 1; fi
 echo 'TESTS=PASS'

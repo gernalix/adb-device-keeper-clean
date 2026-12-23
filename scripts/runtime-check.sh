@@ -5,7 +5,7 @@ ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 ADB=${ADB_DEVICE_KEEPER_ADB:-$HOME/Android/Sdk/platform-tools/adb}
 BIN_DST=${ADB_DEVICE_KEEPER_BIN_DST:-$HOME/.local/bin/adb-device-keeper}
 UNIT_DST=${ADB_DEVICE_KEEPER_UNIT_DST:-$HOME/.config/systemd/user/adb-device-keeper.service}
-CONFIG_DST=${ADB_DEVICE_KEEPER_CONFIG:-$HOME/.config/codex/secrets/adb-device-keeper/config}
+INVENTORY_DST="$BIN_DST-inventory"
 SERVICE=${ADB_DEVICE_KEEPER_SERVICE:-adb-device-keeper.service}
 RECONNECT_MODEL=''
 RECONNECT_TIMEOUT=90
@@ -21,9 +21,6 @@ EOF
 
 fail() {
     printf 'RUNTIME=FAIL reason=%s\n' "$1" >&2
-    if command -v journalctl >/dev/null 2>&1; then
-        journalctl --user -u "$SERVICE" -n 30 --no-pager >&2 || true
-    fi
     exit 1
 }
 
@@ -81,12 +78,14 @@ while (($#)); do
 done
 
 [[ $RECONNECT_TIMEOUT =~ ^[0-9]+$ && $RECONNECT_TIMEOUT -ge 5 && $RECONNECT_TIMEOUT -le 300 ]] || {
-    printf 'invalid timeout: %s\n' "$RECONNECT_TIMEOUT" >&2
+    printf 'invalid timeout\n' >&2
     exit 2
 }
 
 [[ -x $ADB ]] || fail "adb-not-executable"
-[[ -r $CONFIG_DST ]] || fail "config-not-readable"
+cmp -s "$ROOT/bin/adb-device-keeper-inventory" "$INVENTORY_DST" || fail "inventory-reader-drift"
+env -u ADB_DEVICE_KEEPER_CONFIG -u ADB_DEVICE_KEEPER_DATABASE -u XDG_DATA_HOME \
+  python3 -IB "$INVENTORY_DST" --check >/dev/null 2>&1 || fail "invalid-inventory"
 [[ -x $BIN_DST ]] || fail "deployed-binary-missing"
 [[ -r $UNIT_DST ]] || fail "deployed-unit-missing"
 cmp -s "$ROOT/bin/adb-device-keeper" "$BIN_DST" || fail "deployed-binary-drift"
@@ -105,16 +104,16 @@ if [[ -z $RECONNECT_MODEL ]]; then
     exit 0
 fi
 
-before=$($ADB devices -l) || fail "adb-devices-failed"
+before=$("$ADB" devices -l 2>/dev/null) || fail "adb-devices-failed"
 mapfile -t candidates < <(awk -v model="model:$RECONNECT_MODEL" '$2=="device" && index($0, model) {print $1}' <<< "$before")
 ((${#candidates[@]} == 1)) || fail "reconnect-model-not-unique-or-unavailable"
 transport=${candidates[0]}
-$ADB disconnect "$transport" >/dev/null || fail "adb-disconnect-failed"
+"$ADB" disconnect "$transport" >/dev/null 2>&1 || fail "adb-disconnect-failed"
 
 deadline=$((SECONDS + RECONNECT_TIMEOUT))
 found=''
 while ((SECONDS < deadline)); do
-    current=$($ADB devices -l 2>/dev/null || true)
+    current=$("$ADB" devices -l 2>/dev/null || true)
     found=$(awk -v model="model:$RECONNECT_MODEL" '$2=="device" && index($0, model) {print $1; exit}' <<< "$current")
     [[ -n $found ]] && break
     sleep 5
@@ -122,4 +121,4 @@ done
 
 [[ -n $found ]] || fail "reconnect-timeout"
 path=$(classify_transport "$found")
-printf 'RUNTIME=PASS model=%s reconnect_transport=%s reconnect_path=%s\n' "$RECONNECT_MODEL" "$found" "$path"
+printf 'RUNTIME=PASS reconnect_path=%s\n' "$path"

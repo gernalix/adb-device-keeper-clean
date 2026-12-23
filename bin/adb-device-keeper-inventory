@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Read the two approved devices locally. Do not query ADB or any provider."""
+from __future__ import annotations
+
+import argparse
+from contextlib import closing
+import os
+from pathlib import Path
+import re
+import sqlite3
+import stat
+import sys
+import tempfile
+
+
+def private_location(path, *, directory=False, create=False):
+    if not path.is_absolute():
+        raise ValueError("Absolute private path required")
+    for item in (path, *path.parents):
+        if (item.is_symlink() or item.name in (".git", "..")
+                or os.path.lexists(item / ".git")
+                or ((item / "HEAD").is_file() and (item / "objects").is_dir()
+                    and (item / "refs").is_dir())):
+            raise ValueError("Storage must be outside Git")
+    parent = path if directory else path.parent
+    if parent == Path.home() or parent == Path("/"):
+        raise ValueError("Dedicated directory required")
+    if create:
+        parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = parent.stat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+            or stat.S_IMODE(info.st_mode) != 0o700):
+        raise PermissionError("Expected mode 0700")
+    if not directory and os.path.lexists(path):
+        info = path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
+            raise PermissionError("Expected mode 0600")
+
+
+def verified(rows):
+    if len(rows) != 2:
+        raise ValueError("Expected two devices")
+    names = set()
+    serials = set()
+    for row in rows:
+        if len(row) != 6 or not all(isinstance(s, str) and s.strip() == s and
+                                    0 < len(s) <= 200 and s.isprintable() and "|" not in s
+                                    for s in row):
+            raise ValueError("Invalid identity")
+        name, _, _, _, serial, prefix = row
+        if (not re.fullmatch(r"[A-Za-z0-9_]+", name)
+                or not re.fullmatch(r"[A-Za-z0-9_.-]+", serial)
+                or prefix != f"adb-{serial}-"):
+            raise ValueError("Invalid identity")
+        names.add(name.lower())
+        serials.add(serial)
+    if len(names) != 2 or len(serials) != 2:
+        raise ValueError("Ambiguous identity")
+    return rows
+
+
+def legacy(path):
+    private_location(path)
+    if path.stat().st_size > 65536:
+        raise ValueError("Configuration too large")
+    return verified([tuple(s.split("|")) for s in path.read_text(encoding="utf-8").splitlines()
+                     if s and not s.startswith("#")])
+
+
+def read(path):
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        private_location(Path(str(path) + suffix))
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        db.execute("PRAGMA trusted_schema = OFF")
+        db.execute("BEGIN")
+        if (db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]
+                or db.execute("PRAGMA foreign_key_check").fetchone()
+                or not db.execute("SELECT 1 FROM sqlite_schema WHERE name='devices' AND type='table'").fetchone()):
+            raise ValueError("Invalid inventory")
+        rows = db.execute("""SELECT slot, name, manufacturer, model, product_device,
+                                    hardware_serial, mdns_prefix, authorized
+                             FROM devices ORDER BY slot LIMIT 3""").fetchall()
+        if [(r[0], r[-1]) for r in rows] != [(1, 1), (2, 1)]:
+            raise ValueError("Unexpected authorization")
+        return verified([r[1:-1] for r in rows])
+
+
+def initialize(path, rows):
+    private_location(path, create=True)
+    if any(os.path.lexists(str(path) + suffix) for suffix in ("", "-wal", "-shm", "-journal")):
+        raise FileExistsError("Preserve and review existing inventory")
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        staged = Path(tmp) / "inventory.sqlite"
+        staged.touch(mode=0o600, exist_ok=False)
+        with closing(sqlite3.connect(staged)) as db:
+            db.execute("""CREATE TABLE devices(
+                slot INTEGER PRIMARY KEY CHECK(slot IN (1, 2)),
+                name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                manufacturer TEXT NOT NULL, model TEXT NOT NULL, product_device TEXT NOT NULL,
+                hardware_serial TEXT NOT NULL UNIQUE, mdns_prefix TEXT NOT NULL UNIQUE,
+                authorized INTEGER NOT NULL CHECK(authorized IN (0,1))
+            ) STRICT""")
+            db.executemany("INSERT INTO devices VALUES(?, ?, ?, ?, ?, ?, ?, 1)",
+                           [(i, *row) for i, row in enumerate(verified(rows), 1)])
+            db.commit()
+        if read(staged) != rows:
+            raise ValueError("Readback mismatch")
+        os.link(staged, path)
+    if read(path) != rows:
+        raise ValueError("Installed inventory mismatch")
+
+
+def inventory_path():
+    root = Path(os.environ.get("XDG_DATA_HOME", ""))
+    if not root.is_absolute():
+        root = Path.home() / ".local/share"
+    return Path(os.environ.get("ADB_DEVICE_KEEPER_DATABASE", root / "adb-device-keeper/devices.sqlite"))
+
+
+def load():
+    path = inventory_path()
+    explicit_db = "ADB_DEVICE_KEEPER_DATABASE" in os.environ
+    explicit_file = "ADB_DEVICE_KEEPER_CONFIG" in os.environ
+    if explicit_file and explicit_db:
+        raise ValueError("Ambiguous authority")
+    if explicit_file:
+        return legacy(Path(os.environ["ADB_DEVICE_KEEPER_CONFIG"]))
+    if explicit_db or any(os.path.lexists(str(path) + s) for s in ("", "-wal", "-shm", "-journal")):
+        return read(path)
+    return legacy(Path.home() / ".config/codex/secrets/adb-device-keeper/config")
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--import-config", type=Path, help="Create once from an approved private configuration")
+    mode.add_argument("--check", action="store_true", help="Verify without printing the devices")
+    mode.add_argument("--keeper", action="store_true", help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    try:
+        if args.import_config:
+            initialize(inventory_path(), legacy(args.import_config))
+        else:
+            rows = load()
+            if args.keeper:
+                state = Path(os.environ.get("ADB_DEVICE_KEEPER_STATE_DIR",
+                                            Path.home() / ".local/state/adb-device-keeper"))
+                private_location(state, directory=True, create=True)
+                if not stat.S_ISFIFO(os.fstat(3).st_mode):
+                    raise PermissionError("Expected a private pipe")
+                with os.fdopen(3, "w", encoding="utf-8") as pipe:
+                    pipe.writelines("|".join(row) + "\n" for row in rows)
+                return 0
+    except (OSError, sqlite3.Error, ValueError):
+        print("INVENTORY=FAIL", file=sys.stderr)
+        return 2
+    print("INVENTORY=PASS")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
