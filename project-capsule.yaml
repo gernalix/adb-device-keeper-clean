@@ -1,0 +1,144 @@
+schema_version: c2.project-capsule.v1
+identity:
+  project_id: 95
+  slug: adb-device-keeper
+  repository_id: R0096
+scope:
+  purpose: Keep allowlisted Android devices reachable by the Fedora ADB client.
+  boundaries:
+  - This source owns the Bash keeper, user unit, installation and runtime checks.
+  - Private device bindings, pairing keys, device state and host configuration stay outside Git.
+  - A physical session requires the identity gate and a separate decision about device operations.
+repository:
+  canonical_workdir: /home/daniele/.local/share/megavault/worktrees/adb-device-keeper-clean
+  branch_policy: Preserve redacted attribution and integrate isolated tasks serially by fast-forward on main.
+architecture:
+  summary: >-
+    The keeper reads a private allowlist, locks its state directory and checks the device
+    identity before accepting a transport. It prefers a verified saved TCP endpoint,
+    falling back to local discovery when needed. The user service supervises the daemon.
+    A separate runtime check compares the deployed files with the checkout.
+  entrypoints: [bin/adb-device-keeper, scripts/deploy.sh, scripts/runtime-check.sh]
+  important_paths:
+  - README.md
+  - config/config.example
+  - systemd/user/adb-device-keeper.service
+  - tests/test_keeper.sh
+  - tests/test_ci_routing.py
+  - .github/workflows/ci.yml
+dependencies:
+- name: Bash, systemd, ADB and Tailscale
+  purpose: Run the user daemon and provide the available transports.
+- name: Python 3 and Bubblewrap
+  purpose: Run isolated Fedora checks against synthetic transports and the historical routing specification.
+data:
+  schema: >-
+    The pipe-delimited example defines the device name, manufacturer, model,
+    product device, hardware serial and mDNS prefix. Per-device endpoint
+    and error state are private files protected by a directory lock.
+  migrations: No database migrations. Review config/config.example before changing the allowlist format.
+runtime:
+  services: [adb-device-keeper.service (systemd user unit)]
+  timers: []
+  containers: []
+devices:
+- Allowlisted Android devices with an authorized ADB host. Offline checks use stubs only.
+commands:
+  setup:
+    not_applicable: The scripts use system packages. Private provisioning is a separate operation.
+  build:
+    not_applicable: The source runs directly under Bash.
+  test_targeted:
+    argv: [bash, tests/test_keeper.sh]
+    cwd: .
+  test_full:
+    argv: &offline
+    - bwrap
+    - --die-with-parent
+    - --unshare-net
+    - --unshare-pid
+    - --ro-bind
+    - /usr
+    - /usr
+    - --symlink
+    - usr/bin
+    - /bin
+    - --symlink
+    - usr/lib
+    - /lib
+    - --symlink
+    - usr/lib64
+    - /lib64
+    - --dev
+    - /dev
+    - --proc
+    - /proc
+    - --tmpfs
+    - /tmp
+    - --ro-bind
+    - .
+    - /work
+    - --chdir
+    - /work
+    - --clearenv
+    - --setenv
+    - PATH
+    - /usr/bin:/bin
+    - --setenv
+    - HOME
+    - /tmp
+    - /bin/bash
+    - -ec
+    - |-
+      bash tests/test_keeper.sh
+      python3 -B -m unittest discover -s tests -p test_ci_routing.py
+    cwd: .
+  lint:
+    argv: [bash, -n, bin/adb-device-keeper]
+    cwd: .
+  deploy_install:
+    argv: [bash, scripts/deploy.sh]
+    cwd: .
+  smoke:
+    argv: [bash, scripts/runtime-check.sh]
+    cwd: .
+  verify:
+    fast:
+      argv: [python3, /home/daniele/projects/codex-roadmap/tools/project_capsule.py, --repo, ., --mode, FAST]
+      cwd: .
+    full:
+      argv: [python3, /home/daniele/projects/codex-roadmap/tools/project_capsule.py, --repo, ., --mode, FULL]
+      cwd: .
+safety:
+  invariants:
+  - Always match the full identity before accepting a device. Never store an unlock secret.
+  - Validate on Fedora without Actions, live devices, host credentials or network access.
+  risky_operations:
+  - Deployment restarts the user service. Recovery, reconnection and UI operations require separate authorization.
+  - Never publish local serials, host keys, peer addresses, logs or configuration.
+  recovery:
+  - Preserve the private configuration and pairing state. Compare the deployment with the reviewed source.
+  - Require the checks in README.md before any authorized recovery on a real device.
+acceptance:
+- The synthetic suite checks transport classification, service policy and bounded recovery.
+- The routing tests parse the historical file offline. No device or runtime acceptance is implied.
+references:
+  megavault: /home/daniele/MegaVault/megavault.sqlite
+  c2: Historical schema reference only. There is no task dispatch or lifecycle dependency.
+freshness:
+  reviewed_commit: 7d876f15915acf7483b3673cf7d551301ad4ccc6
+  watch_paths: [README.md, bin/, scripts/, config/, systemd/, tests/, .github/workflows/ci.yml]
+artifacts:
+  agents: AGENTS.md
+  architecture: bin/adb-device-keeper
+  operations: README.md
+  data_model: config/config.example
+  runtime: systemd/user/adb-device-keeper.service
+validation_hooks:
+- id: isolated-keeper-and-routing
+  argv: *offline
+  cwd: .
+  safe: true
+change_verification:
+- paths: [project-capsule.yaml, AGENTS.md, README.md, bin/*, scripts/*, config/*, systemd/*, tests/*, .github/workflows/*, NV.txt]
+  commands: [test_full]
