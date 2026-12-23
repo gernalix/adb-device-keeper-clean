@@ -25,18 +25,20 @@ architecture:
   - systemd/user/adb-device-keeper.service
   - tests/test_keeper.sh
   - tests/test_ci_routing.py
+  - tests/test_inventory.py
+  - bin/adb-device-keeper-inventory
   - .github/workflows/ci.yml
 dependencies:
 - name: Bash, systemd, ADB and Tailscale
   purpose: Run the user daemon and provide the available transports.
 - name: Python 3 and Bubblewrap
-  purpose: Run isolated Fedora checks against synthetic transports and the CI routing rules.
+  purpose: Read the private SQLite inventory and support isolated tests with synthetic transports.
 data:
   schema: >-
     The pipe-delimited example defines the device name, manufacturer, model,
     product device, hardware serial and mDNS prefix. Per-device endpoint
     and error state are private files protected by a directory lock.
-  migrations: No database migrations. Review config/config.example before changing the allowlist format.
+  migrations: Import the private six-field format once into devices, keep the source and verify both rows. Back up via SQLite before future migrations.
 runtime:
   services: [adb-device-keeper.service (systemd user unit)]
   timers: []
@@ -47,7 +49,7 @@ commands:
   setup:
     not_applicable: The scripts use system packages. Private provisioning is a separate operation.
   build:
-    not_applicable: The source runs directly under Bash.
+    not_applicable: The source runs under Bash and Python 3 with SQLite 3.37 or newer.
   test_targeted:
     argv: [bash, tests/test_keeper.sh]
     cwd: .
@@ -91,7 +93,7 @@ commands:
     - -ec
     - |-
       bash tests/test_keeper.sh
-      python3 -B -m unittest discover -s tests -p test_ci_routing.py
+      python3 -B -m unittest discover -s tests -v
     cwd: .
   lint:
     argv: [bash, -n, bin/adb-device-keeper]
@@ -127,13 +129,13 @@ references:
   megavault: /home/daniele/MegaVault/megavault.sqlite
   c2: Historical schema reference only. There is no task dispatch or lifecycle dependency.
 freshness:
-  reviewed_commit: eabfc04fd3f7e083f3913310b1b118b4eabe19ad
+  reviewed_commit: 30726f195a1823032ab7ac3152ba8f3a407f4359
   watch_paths: [README.md, bin/, scripts/, config/, systemd/, tests/, .github/workflows/ci.yml]
 artifacts:
   agents: AGENTS.md
   architecture: bin/adb-device-keeper
   operations: README.md
-  data_model: config/config.example
+  data_model: bin/adb-device-keeper-inventory
   runtime: systemd/user/adb-device-keeper.service
 validation_hooks:
 - id: isolated-keeper-and-routing
