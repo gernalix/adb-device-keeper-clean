@@ -6,6 +6,14 @@ The keeper uses LAN/mDNS discovery for Android Wi-Fi debugging. Once a Tailscale
 
 Without root, using ADB across mobile data first requires an authorized USB session and `adb tcpip 5555`; Tailscale itself does not start the Android ADB listener. Android normally resets this TCP mode after reboot. TCP port 5555 is not restricted to Tailscale, so avoid connecting to untrusted Wi-Fi while it is enabled.
 
+## Find the right section
+
+- [Verify the source offline](#deterministic-verification) with synthetic data.
+- [Inspect a connected phone](#non-invasive-operating-runbook) without taking over its screen.
+- [Recover after a reboot](#assisted-recovery-after-reboot). Passive reachability alone does not establish autonomous recovery.
+- [Verify the installed version and transport](#runtime-verification). A reconnect smoke test changes the connection.
+- For an authorized deployment, check the [runtime paths](#runtime-paths) and [configuration](#config-format) before following the [deployment steps](#deploy).
+
 ## Assisted recovery after reboot
 
 Stock Android does not let an ordinary app or Termux restore `adb tcpip 5555`
@@ -111,11 +119,15 @@ name|manufacturer|model|product_device|hardware_serial|mdns_instance_prefix
 
 ## Deterministic verification
 
+Run both checks locally on Fedora with synthetic fixtures.
+
 ```bash
 bash tests/test_keeper.sh
+python3 -B -m unittest discover -s tests -p test_ci_routing.py
 ```
 
-CI runs the same test. It covers shell syntax, Tailscale CGNAT endpoint validation, device-specific Tailscale peer mapping, preservation of the discovered ADB port during fallback, cross-device candidate rejection, sanitized example config, systemd restart settings, deploy restart semantics, runtime-path classification, and absence of unrelated WhatsApp logic.
+The routing test reads the legacy workflow as text. It never submits a job.
+The keeper suite covers shell syntax, Tailscale CGNAT endpoint validation, device-specific Tailscale peer mapping, preservation of the discovered ADB port during fallback, cross-device candidate rejection, sanitized example config, systemd restart settings, deploy restart semantics, runtime-path classification, and absence of unrelated WhatsApp logic.
 
 ## Deploy
 
