@@ -30,7 +30,7 @@ dependencies:
 - name: Bash, systemd, ADB and Tailscale
   purpose: Run the user daemon and provide the available transports.
 - name: Python 3 and Bubblewrap
-  purpose: Run isolated Fedora checks against synthetic transports and the historical routing specification.
+  purpose: Run isolated Fedora checks against synthetic transports and the CI routing rules.
 data:
   schema: >-
     The pipe-delimited example defines the device name, manufacturer, model,
@@ -112,7 +112,8 @@ commands:
 safety:
   invariants:
   - Always match the full identity before accepting a device. Never store an unlock secret.
-  - Validate on Fedora without Actions, live devices, host credentials or network access.
+  - Run offline checks on Fedora without live devices, host credentials or network access.
+  - Use synthetic data and read-only access for the required deterministic CI job.
   risky_operations:
   - Deployment restarts the user service. Recovery, reconnection and UI operations require separate authorization.
   - Never publish local serials, host keys, peer addresses, logs or configuration.
@@ -121,12 +122,12 @@ safety:
   - Require the checks in README.md before any authorized recovery on a real device.
 acceptance:
 - The synthetic suite checks transport classification, service policy and bounded recovery.
-- The routing tests parse the historical file offline. No device or runtime acceptance is implied.
+- Verify the CI result on the exact candidate SHA. Offline routing tests do not establish device readiness.
 references:
   megavault: /home/daniele/MegaVault/megavault.sqlite
   c2: Historical schema reference only. There is no task dispatch or lifecycle dependency.
 freshness:
-  reviewed_commit: 1ba84735dd98e213495ea583cd969f229c7a3813
+  reviewed_commit: eabfc04fd3f7e083f3913310b1b118b4eabe19ad
   watch_paths: [README.md, bin/, scripts/, config/, systemd/, tests/, .github/workflows/ci.yml]
 artifacts:
   agents: AGENTS.md
